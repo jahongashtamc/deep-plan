@@ -1,0 +1,12 @@
+# Python kesh
+__pycache__/
+*.pyc
+*.pyo
+
+# Loyiha holati (har bir loyihada alohida bo'ladi, plagin tarkibiga kirmaydi)
+.deep-plan/
+
+# Tahrirchilar / OS
+.DS_Store
+Thumbs.db
+*.bak
