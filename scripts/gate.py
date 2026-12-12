@@ -368,7 +368,25 @@ def run_verify(d):
     return errs
 
 
-def verify(root):
+def load_evidence(d):
+    """EVIDENCE.jsonl dan yozuvlarni o'qiydi (buzuq qatorlarni tashlab yuboradi)."""
+    import json as _json
+    path = d / "EVIDENCE.jsonl"
+    rows = []
+    if not path.exists():
+        return rows
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(_json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def verify(root, legacy=False):
     d = root / DIR
     errs = run_verify(d)
     gate = run_checks(d)
@@ -379,10 +397,22 @@ def verify(root):
         for e in errs:
             print(" - " + e)
         return 1
+    evidence = load_evidence(d)
+    passed = [row for row in evidence if row.get("ok")]
+    if not legacy:
+        if not evidence:
+            errs.append("EVIDENCE yo'q: `gate.py record <test buyrug'i>` bilan dalil yozing")
+        elif not passed:
+            errs.append("EVIDENCE'da o'tgan buyruq yo'q: testlar yiqilgan bo'lishi mumkin")
+        if errs:
+            print("FAIL: 'tayyor' deyish TAQIQLANADI.")
+            for e in errs:
+                print(" - " + e)
+            return 1
     p = d / "PROGRESS.md"
     if p.exists() and re.search(r"^\s*- \[ \]", p.read_text(encoding="utf-8"), re.M):
         print("OGOHLANTIRISH: PROGRESS.md da bajarilmagan qadam bor. Hisobotda 'Bajarilmadi' deb ochiq ayt.")
-    print("OK: test va debug hujjatlari to'liq. Yakuniy hisobotni berish mumkin.")
+    print(f"OK: test va debug hujjatlari to'liq ({len(passed)} dalil). Yakuniy hisobotni berish mumkin.")
     return 0
 
 
@@ -423,6 +453,40 @@ def hook():
     sys.exit(0)
 
 
+def record(root, argv):
+    """Buyruqni ishga tushirib, dalilni `.deep-plan/EVIDENCE.jsonl` ga yozadi.
+
+    Foydalanish: `gate.py record pytest -q` — exit code, stdout SHA-256 va vaqt.
+    """
+    import datetime
+    import hashlib
+    import json as _json
+    import subprocess
+
+    if not argv:
+        print("FAIL: buyruq ko'rsatilmagan. Masalan: gate.py record pytest -q")
+        return 1
+    started = datetime.datetime.now()
+    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    seconds = (datetime.datetime.now() - started).total_seconds()
+    out = proc.stdout or ""
+    entry = {
+        "command": " ".join(argv),
+        "exit_code": proc.returncode,
+        "ok": proc.returncode == 0,
+        "stdout_sha256": hashlib.sha256(out.encode("utf-8", "replace")).hexdigest(),
+        "stdout_bytes": len(out.encode("utf-8", "replace")),
+        "seconds": round(seconds, 2),
+        "timestamp": started.isoformat(timespec="seconds"),
+    }
+    path = root / DIR / "EVIDENCE.jsonl"
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(_json.dumps(entry, ensure_ascii=False) + "\n")
+    state = "PASS" if entry["ok"] else "FAIL"
+    print(f"EVIDENCE: {state} `{entry['command']}` (kod {proc.returncode}, {seconds:.1f}s)")
+    return 0 if entry["ok"] else 1
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "check"
     if cmd == "hook":
@@ -432,6 +496,11 @@ def main():
         init(root)
         return 0
     r = find_root(root)
+    if cmd == "record":
+        if r is None:
+            print("FAIL: .deep-plan/ yo'q. Avval: gate.py init")
+            return 1
+        return record(r, sys.argv[2:])
     if cmd == "scan":
         if r is None:
             print("FAIL: .deep-plan/ yo'q. Avval: gate.py init")
@@ -443,7 +512,10 @@ def main():
         if r is None:
             print("FAIL: .deep-plan/ yo'q. Avval: gate.py init")
             return 1
-        return {"check": check, "status": status, "approve": approve, "verify": verify}[cmd](r)
+        handler = {"check": check, "status": status, "approve": approve, "verify": verify}[cmd]
+        if cmd == "verify":
+            return handler(r, legacy="--legacy" in sys.argv)
+        return handler(r)
     print(__doc__)
     return 1
 
