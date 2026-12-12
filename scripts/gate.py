@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -426,6 +427,50 @@ def log_entry(root, argv):
     return 0
 
 
+def _declared_files(root):
+    """REJA.md qadamlaridagi backtick fayl yo'llarini yig'adi: {"85.1": ["backend/x.py"]}."""
+    import json as _json
+    reja = root / DIR / "REJA.md"
+    result = {}
+    if not reja.exists():
+        return result
+    text = reja.read_text(encoding="utf-8", errors="replace")
+    current = None
+    for line in text.splitlines():
+        match = re.match(r"^#{2,4}\s+(\d+\.\d+)\b", line.strip())
+        if match:
+            current = match.group(1)
+            result.setdefault(current, [])
+            continue
+        if current:
+            for item in re.findall(r"`([^`]+)`", line):
+                if "/" in item or item.endswith((".py", ".json", ".md", ".yml", ".tsx", ".ts", ".js", ".css")):
+                    result[current].append(item)
+    return result
+
+
+def file_audit(root, strict=False):
+    """Rejada e'lon qilingan fayllar `git diff` bilan mos kelishini tekshiradi."""
+    declared = _declared_files(root)
+    if not declared:
+        return []
+    try:
+        changed = subprocess.run(
+            ["git", "diff", "--name-only", "HEAD"],
+            cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace",
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    changed_names = {Path(p).name for p in changed if p.strip()}
+    problems = []
+    for step, files in declared.items():
+        names = {Path(f).name for f in files}
+        if names and not (names & changed_names):
+            msg = f"{step}: rejadagi fayllar diffda yo'q ({', '.join(sorted(names)[:3])})"
+            problems.append(msg if strict else "OGOHLANTIRISH: " + msg)
+    return problems
+
+
 def load_evidence(d):
     """EVIDENCE.jsonl dan yozuvlarni o'qiydi (buzuq qatorlarni tashlab yuboradi)."""
     import json as _json
@@ -457,6 +502,13 @@ def verify(root, legacy=False):
         return 1
     evidence = load_evidence(d)
     passed = [row for row in evidence if row.get("ok")]
+    strict_files = "--strict-files" in sys.argv
+    audit = file_audit(root, strict=strict_files)
+    for item in audit:
+        if item.startswith("OGOHLANTIRISH:"):
+            print(item)
+        else:
+            errs.append(item)
     if not legacy:
         secrets = secret_scan(root)
         if secrets:
