@@ -368,6 +368,64 @@ def run_verify(d):
     return errs
 
 
+SECRET_PATTERNS = (
+    ("openai", r"sk-[A-Za-z0-9]{20,}"),
+    ("github", r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    ("aws", r"AKIA[0-9A-Z]{16}"),
+    ("slack", r"xox[baprs]-[A-Za-z0-9-]{10,}"),
+    ("private-key", r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+)
+
+
+def secret_scan(root):
+    """git diff ichidan sir ko'rinishidagi qatorlarni qidiradi."""
+    import re as _re
+    import subprocess as _sp
+    try:
+        proc = _sp.run(["git", "diff", "-U0"], cwd=str(root), capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, _sp.SubprocessError):
+        return []
+    findings = []
+    current = "?"
+    for line in (proc.stdout or "").splitlines():
+        if line.startswith("+++ b/"):
+            current = line[6:].strip()
+            continue
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for name, pattern in SECRET_PATTERNS:
+            if _re.search(pattern, line):
+                findings.append(f"{current}: {name}")
+    return sorted(set(findings))
+
+
+def log_entry(root, argv):
+    """Vaqt yozuvini .agents/time-log.md ga qo'shadi."""
+    import datetime as _dt
+    note = ""
+    positions = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--note" and i + 1 < len(argv):
+            note = argv[i + 1]
+            i += 2
+            continue
+        positions.append(argv[i])
+        i += 1
+    stamp = _dt.datetime.now().strftime("%Y-%m-%d")
+    kind = positions[0] if positions else "ish"
+    estimate = positions[1] if len(positions) > 1 else "?"
+    actual = positions[2] if len(positions) > 2 else "?"
+    target = root / ".agents"
+    target.mkdir(parents=True, exist_ok=True)
+    line = f"{stamp} | {kind} | ~{estimate} | ~{actual}" + (f" | {note}" if note else "")
+    with (target / "time-log.md").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(line + "\n")
+    print("LOG: " + line)
+    return 0
+
+
 def load_evidence(d):
     """EVIDENCE.jsonl dan yozuvlarni o'qiydi (buzuq qatorlarni tashlab yuboradi)."""
     import json as _json
@@ -399,6 +457,10 @@ def verify(root, legacy=False):
         return 1
     evidence = load_evidence(d)
     passed = [row for row in evidence if row.get("ok")]
+    if not legacy:
+        secrets = secret_scan(root)
+        if secrets:
+            errs.append("Sir skani: " + ", ".join(secrets[:5]))
     if not legacy:
         if not evidence:
             errs.append("EVIDENCE yo'q: `gate.py record <test buyrug'i>` bilan dalil yozing")
@@ -508,6 +570,11 @@ def main():
         write_skaner(r)
         print("SKANER.md yangilandi:", r / DIR / "SKANER.md")
         return 0
+    if cmd == "log":
+        if r is None:
+            print("FAIL: .deep-plan/ yo'q. Avval: gate.py init")
+            return 1
+        return log_entry(r, sys.argv[2:])
     if cmd in ("check", "status", "approve", "verify"):
         if r is None:
             print("FAIL: .deep-plan/ yo'q. Avval: gate.py init")
