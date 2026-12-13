@@ -490,12 +490,18 @@ def load_evidence(d):
 
 
 def verify(root, legacy=False):
+    as_json = "--json" in sys.argv
     d = root / DIR
     errs = run_verify(d)
     gate = run_checks(d)
     if gate:
         errs.insert(0, "Boshlang'ich darvoza ochiq emas (gate.py check)")
     if errs:
+        if as_json:
+            import json as _json
+
+            print(_json.dumps({"ok": False, "errors": errs}, ensure_ascii=False))
+            return 1
         print("FAIL: 'tayyor' deyish TAQIQLANADI.")
         for e in errs:
             print(" - " + e)
@@ -506,7 +512,8 @@ def verify(root, legacy=False):
     audit = file_audit(root, strict=strict_files)
     for item in audit:
         if item.startswith("OGOHLANTIRISH:"):
-            print(item)
+            if not as_json:
+                print(item)
         else:
             errs.append(item)
     if not legacy:
@@ -525,7 +532,13 @@ def verify(root, legacy=False):
             return 1
     p = d / "PROGRESS.md"
     if p.exists() and re.search(r"^\s*- \[ \]", p.read_text(encoding="utf-8"), re.M):
-        print("OGOHLANTIRISH: PROGRESS.md da bajarilmagan qadam bor. Hisobotda 'Bajarilmadi' deb ochiq ayt.")
+        if not as_json:
+            print("OGOHLANTIRISH: PROGRESS.md da bajarilmagan qadam bor. Hisobotda 'Bajarilmadi' deb ochiq ayt.")
+    if as_json:
+        import json as _json
+
+        print(_json.dumps({"ok": True, "evidence": len(passed)}, ensure_ascii=False))
+        return 0
     print(f"OK: test va debug hujjatlari to'liq ({len(passed)} dalil). Yakuniy hisobotni berish mumkin.")
     return 0
 
